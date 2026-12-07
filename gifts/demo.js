@@ -32,7 +32,7 @@
 
   const routes = {
     'GET /api/me': () => ({
-      user: { id: 'demo', name: 'Демо', balance: S.balance, xp: S.xp, level: level(S.xp), pass: S.pass, passClaimed: S.passClaimed, streak: S.streak, checkedToday: S.last === today(), starter: !S.starter, firstPurchase: !S.paid },
+      user: { id: 'demo', name: 'Демо', balance: S.balance, xp: S.xp, level: level(S.xp), pass: S.pass, passClaimed: S.passClaimed, streak: S.streak, checkedToday: S.last === today(), starter: !S.starter, firstPurchase: !S.paid, rank: C.rankOf(S.xp), rankClaimed: S.rankClaimed || 0 },
       quests: C.QUESTS.map(x => ({ ...x, p: Math.min(q()[x.k] || 0, x.n), claimed: q().claimed.includes(x.k) })),
       items: [...S.items].sort((a, b) => b.tier - a.tier), drop: S.drop, volume24h: S.volume, season: 1, bot: '', payments: true, demo: true,
     }),
@@ -46,7 +46,9 @@
     },
     'POST /api/quest': b => {
       const d = C.QUESTS.find(x => x.k === b.k); if (q().claimed.includes(b.k)) err('Уже получено'); if ((q()[b.k] || 0) < d.n) err('Сначала выполни задание');
-      q().claimed.push(b.k); S.balance += d.r; S.xp += 60; return { stars: d.r };
+      q().claimed.push(b.k); S.balance += d.r; S.xp += 60;
+      const all = C.QUESTS.every(x => q().claimed.includes(x.k)); if (all) { ar(); S.ar.extra = (S.ar.extra || 0) + C.QUESTS_ALL_SPINS; }
+      return { stars: d.r, spins: all ? C.QUESTS_ALL_SPINS : 0 };
     },
     'POST /api/drop/mint': () => {
       if (S.drop.minted >= S.drop.supply) err('Дроп закончился'); spend(S.drop.price); S.drop.minted++;
@@ -78,6 +80,10 @@
     'POST /api/gift/link': b => { const g = own(b.id); g.status = 'gifting'; S.xp += 50; bump('send'); return { code: id(), url: location.href.split('?')[0] }; },
     'POST /api/gift/cancel': b => { own(b.id, 'gifting').status = 'owned'; return { ok: true }; },
     'POST /api/gift/claim': () => err('В демо подарки по ссылке не принимаются'),
+    'POST /api/rank/claim': () => {
+      const r = C.rankOf(S.xp), was = S.rankClaimed || 0; if (r <= was) err('Новых наград за ранг пока нет');
+      const spins = C.RANKS.slice(was + 1, r + 1).reduce((s, x) => s + x.spins, 0); S.rankClaimed = r; ar(); S.ar.extra = (S.ar.extra || 0) + spins; return { rank: r, spins };
+    },
     'POST /api/pass/buy': () => { if (S.pass) err('Пропуск уже активен'); spend(C.PASS_PRICE); S.pass = true; return { ok: true }; },
     'POST /api/pass/claim': b => {
       const r = C.PASS_REWARDS.find(x => x.lvl === b.lvl); if (!r || level(S.xp) < r.lvl || (r.prem && !S.pass) || S.passClaimed.includes(r.lvl)) err('Награда недоступна');

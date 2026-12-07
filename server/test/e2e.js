@@ -235,6 +235,20 @@ const me = u => api(u, '/api/me').then(r => r.j);
       assert.equal((await api(B, '/api/arcade/ad/start', {})).status, 400);
       a = (await api(B, '/api/arcade')).j; assert.equal(a.adsLeft, 0); assert.equal(a.wheelExtra, C.ADS.SPINS_PER_DAY - 1);
     });
+    await t('ранги: спины за новые ранги один раз; все задания дня — бонусный спин', async () => {
+      const Cc = { id: 1003, first_name: 'Cara' }, C = require('../../gifts/catalog.js');
+      assert.equal((await api(Cc, '/api/rank/claim', {})).status, 400);
+      await pool.query('UPDATE users SET xp = 1300 WHERE id = 1003');
+      let s = await me(Cc); assert.equal(s.user.rank, 2); assert.equal(s.user.rankClaimed, 0);
+      const r = await api(Cc, '/api/rank/claim', {}); assert.equal(r.status, 200); assert.equal(r.j.spins, C.RANKS[1].spins + C.RANKS[2].spins);
+      assert.equal((await api(Cc, '/api/rank/claim', {})).status, 400);
+      const today = new Date().toISOString().slice(0, 10);
+      await pool.query('UPDATE users SET quests = $1 WHERE id = 1003', [{ d: today, forge: 1, send: 1, buy: 1, mint: 1, claimed: [] }]);
+      const res = []; for (const q of C.QUESTS) res.push((await api(Cc, '/api/quest', { k: q.k })).j);
+      assert.deepEqual(res.map(x => x.spins), [0, 0, 0, C.QUESTS_ALL_SPINS]);
+      s = await me(Cc); assert.equal(s.user.wheelExtra, r.j.spins + C.QUESTS_ALL_SPINS);
+      const a = (await api(Cc, '/api/arcade')).j; assert.equal(a.wheelReady, true);
+    });
     await t('журнал сходится с балансами', async () => {
       const r = await pool.query('SELECT u.id, u.balance, COALESCE(sum(l.delta),0) s FROM users u LEFT JOIN ledger l ON l.user_id = u.id GROUP BY u.id');
       r.rows.forEach(x => assert.equal(Number(x.balance), Number(x.s)));

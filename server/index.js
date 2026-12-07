@@ -83,6 +83,7 @@ const routes = {
     notify(r.fromId, `🎁 ${esc(user.first_name)} забрал(а) твой подарок <b>${giftName(r.gift)}</b>!`);
     return { gift: r.gift, from: r.from };
   },
+  'POST /api/rank/claim': ({ uid }) => game.claimRank(uid),
   'POST /api/pass/buy': ({ uid }) => game.buyPass(uid),
   'POST /api/pass/claim': ({ uid, body }) => game.claimPass(uid, body.lvl),
   'GET /api/arcade': ({ uid }) => arcade.info(uid),
