@@ -408,3 +408,12 @@ svg{display:block}
 .chip:active,.tile[data-go]:active,.game-card:active,.pack:active,.quest__r:active{transform:scale(.95)}
 .game-card .gc-art{transition:transform .5s var(--spring)}
 .game-card:hover .gc-art{transform:rotate(-6deg) scale(1.06)}
+
+/* Стартовый набор и реклама за спин */
+.offer__art,.pack__art{width:46px;height:46px;flex:none;display:grid;place-items:center}
+.offer__art svg,.pack__art svg{width:100%;height:100%}
+.offer--starter{background:linear-gradient(135deg,rgba(63,169,255,.22),rgba(139,108,255,.18));border:1px solid rgba(63,169,255,.45)}
+.pack--starter{border-color:rgba(63,169,255,.6);background:linear-gradient(135deg,rgba(63,169,255,.16),rgba(139,108,255,.1))}
+.pack--starter .pack__s{font-size:16px}
+.ad-btn{margin-top:10px}
+.ad-btn small{display:block;font-weight:600;font-size:11.5px;opacity:.75}

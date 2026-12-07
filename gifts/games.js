@@ -31,7 +31,7 @@ window.GlintGames = function (ctx) {
       <div class="bento" style="margin-top:14px">
         <button class="tile glass arc-daily ${ARC.bonusReady ? 'ready' : ''}" data-arc="bonus" ${ARC.bonusReady ? '' : 'disabled'}>
           <h3>Бонус дня</h3><p>${ARC.bonusReady ? 'Забери бесплатные монеты' : 'Возвращайся завтра'}</p><div class="tile__big">+${A.DAILY}</div></button>
-        <button class="tile glass arc-daily ${ARC.wheelReady ? 'ready' : ''}" data-arc="wheel"><h3>Колесо дня</h3><p>${ARC.wheelReady ? 'Бесплатный спин' : 'Уже крутили сегодня'}</p><div class="tile__big">🎡</div></button>
+        <button class="tile glass arc-daily ${ARC.wheelReady ? 'ready' : ''}" data-arc="wheel"><h3>Колесо дня</h3><p>${ARC.wheelReady ? 'Бесплатный спин' : adOK() ? '📺 Спин за рекламу' : 'Уже крутили сегодня'}</p><div class="tile__big">🎡</div></button>
       </div>
       <button class="game-card glass gc-plinko" data-arc="plinko">
         <div class="gc-art">${plinkoMini()}</div>
@@ -140,13 +140,44 @@ window.GlintGames = function (ctx) {
     return `${head('Колесо дня', 'Аркада')}
       <div class="wheel-wrap"><div class="wheel-pin"></div>
         <svg id="wheel" class="wheel" viewBox="-130 -130 260 260"><circle r="128" fill="#0e0e18" stroke="rgba(255,255,255,.15)" stroke-width="2"/>${parts}<circle r="22" fill="#0e0e18" stroke="rgba(255,255,255,.3)"/><text y="6" style="font-size:18px">🪙</text></svg></div>
-      <button class="btn btn--primary btn--block" data-arc="spin" ${ARC.wheelReady ? '' : 'disabled'}>${ARC.wheelReady ? 'Крутить бесплатно' : 'Следующий спин — завтра'}</button>
+      <div id="wheelCtl">${wheelCtl()}</div>
       <p class="sub" style="text-align:center;font-size:12px;margin-top:12px">Шансы: ${A.WHEEL.map(s => `${s.coins} — ${Math.round(s.w / total * 100)}%`).join(' · ')}</p>`;
+  }
+  /* Кнопки колеса: обычный спин, доп. спин за рекламу или «завтра» */
+  const adOK = () => !!ARC.adBlock && ARC.adsLeft > 0;
+  function wheelCtl() {
+    const extra = !ARC.wheelDaily && ARC.wheelExtra > 0;
+    const main = `<button class="btn btn--primary btn--block" data-arc="spin" ${ARC.wheelReady ? '' : 'disabled'}>${!ARC.wheelReady ? 'Следующий спин — завтра' : extra ? `Крутить · доп. спин ×${ARC.wheelExtra}` : 'Крутить бесплатно'}</button>`;
+    const ad = !ARC.wheelReady && adOK() ? `<button class="btn btn--ghost btn--block ad-btn" data-arc="ad">📺 Посмотреть рекламу — ещё спин<small>осталось сегодня: ${ARC.adsLeft}</small></button>` : '';
+    return main + ad;
+  }
+  const paintCtl = () => { const el = $('#wheelCtl'); if (el) el.innerHTML = wheelCtl(); };
+  let sdk = null;
+  const loadSdk = () => sdk || (sdk = new Promise((ok, bad) => {
+    if (window.Adsgram) return ok();
+    const el = document.createElement('script'); el.src = 'https://sad.adsgram.ai/js/sad.min.js';
+    el.onload = () => ok(); el.onerror = () => { sdk = null; bad(new Error('Реклама сейчас недоступна, попробуй позже')); };
+    document.head.appendChild(el);
+  }));
+  /* Сервер засчитывает просмотр только по паре start → reward и сам проверяет время и дневной лимит */
+  async function watchAd() {
+    await api('/api/arcade/ad/start', {});
+    if (ctx.isDemo && ctx.isDemo()) { toast('Демо: тут была бы реклама'); await sleep(1500); }
+    else {
+      await loadSdk();
+      try { await window.Adsgram.init({ blockId: String(ARC.adBlock) }).show(); }
+      catch (e) { throw new Error(e && e.done === false && !e.error ? 'Досмотри рекламу до конца, чтобы получить спин' : 'Реклама сейчас недоступна, попробуй позже'); }
+    }
+    const r = await api('/api/arcade/ad/reward', {});
+    ARC.wheelExtra = r.wheelExtra; ARC.adsLeft = r.adsLeft; ARC.wheelReady = true;
+    notify('success'); FX.sfx.win(); toast('+1 спин колеса 🎡'); paintCtl();
   }
   let wheelAngle = 0;
   async function spin() {
     let r; try { r = await api('/api/arcade/wheel', {}); } catch (e) { notify('error'); return toast(e.message); }
-    ARC.wheelReady = false;
+    if (ARC.wheelDaily) ARC.wheelDaily = false; else ARC.wheelExtra = Math.max(0, ARC.wheelExtra - 1);
+    ARC.wheelReady = ARC.wheelDaily || ARC.wheelExtra > 0;
+    const sb = document.querySelector('[data-arc="spin"]'); if (sb) sb.disabled = true;
     const seg = 360 / A.WHEEL.length, target = 360 * 6 + (360 - (r.index + .5) * seg);
     wheelAngle = wheelAngle - (wheelAngle % 360) + target;
     const w = $('#wheel'); w.style.transform = `rotate(${wheelAngle}deg)`; FX.sfx.whoosh();
@@ -162,7 +193,7 @@ window.GlintGames = function (ctx) {
     FX.burst(x, y, { colors: [A.WHEEL[r.index].c, '#fff', '#ffcc4d'], n: 60 + (r.got >= 500 ? 80 : 0), speed: 10, kind: r.got >= 200 ? 'confetti' : 'spark', g: .25, life: 1.4 });
     await FX.fly([x, y], '#arcCoins', { n: Math.min(14, 4 + Math.round(r.got / 80)) });
     setCoins(r.coins); toast(`+${fmt(r.got)} 🪙`);
-    const b = document.querySelector('[data-arc="spin"]'); if (b) { b.disabled = true; b.textContent = 'Следующий спин — завтра'; }
+    paintCtl();
   }
 
   /* ---------- ввод ставки ---------- */
@@ -193,6 +224,7 @@ window.GlintGames = function (ctx) {
       else if (k === 'plinko' || k === 'chicken' || k === 'wheel') { game = k; if (k === 'chicken' && st.run && !st.crashed) {} else if (k === 'chicken') { st.run = null; st.crashed = false; } paint(); window.scrollTo({ top: 0 }); }
       else if (k === 'bonus') { const r = await api('/api/arcade/bonus', {}); ARC.bonusReady = false; notify('success'); FX.sfx.win(); await FX.fly(a, '#arcCoins', { n: 12 }); setCoins(r.coins); toast(`+${r.got} 🪙`); paint(); }
       else if (k === 'spin') { await spin(); }
+      else if (k === 'ad') { await watchAd(); }
       else if (k === 'start') {
         FX.sfx.pop();
         const bet = readBet(); if (!bet) return true;

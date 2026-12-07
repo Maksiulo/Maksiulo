@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS chicken (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS chicken_live ON chicken(user_id) WHERE status = 'live';
 CREATE INDEX IF NOT EXISTS users_coins_won ON users(coins_won DESC);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS starter_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS wheel_extra INT NOT NULL DEFAULT 0 CHECK (wheel_extra >= 0);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ads JSONB NOT NULL DEFAULT '{}';
 `;
 
 async function migrate() { await pool.query(SCHEMA); }

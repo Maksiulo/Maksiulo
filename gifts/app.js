@@ -103,7 +103,10 @@
       const doneN = u.checkedToday ? u.streak : (u.streak % 7);
       const offer = u.firstPurchase ? `<button class="offer" data-topup>
           <span class="offer__ic">🎁</span><span class="offer__t"><b>Первая покупка ×2</b><small>Получишь вдвое больше звёзд — только один раз</small></span><span class="offer__go">×2</span></button>` : '';
-      return `${hero}${offer}
+      const SG = C.STARTER.gift;
+      const starter = u.starter ? `<button class="offer offer--starter" data-starter>
+          <span class="offer__art">${giftSVG({ ...SG })}</span><span class="offer__t"><b>Стартовый набор</b><small>Редкий ${MODELS[SG.model].name} + ★ ${C.STARTER.balance}. Только один раз</small></span><span class="offer__go">⭐ ${C.STARTER.stars}</span></button>` : '';
+      return `${hero}${starter}${offer}
       <section class="section bento">
         <div class="tile tile--wide glass">
           <h3>Серия входов · ${u.streak} дн.</h3>
@@ -199,7 +202,7 @@
     },
   };
 
-  const G = window.GlintGames({ api, toast, notify, haptic, fmt, esc, $ });
+  const G = window.GlintGames({ api, toast, notify, haptic, fmt, esc, $, isDemo: () => DEMO });
   screens.arcade = () => G.screen();
 
   /* ---------------- навигация ---------------- */
@@ -234,6 +237,7 @@
     const el = e.target;
     if (tab === 'arcade') return G.onClick(el);
     const go = el.closest('[data-go]'); if (go) return render(go.dataset.go);
+    if (el.closest('[data-starter]')) return openStarter();
     if (el.closest('[data-topup]')) return openTopUp();
     if (el.closest('#mintBtn')) return act(async () => { const r = await api('/api/drop/mint', {}); await refresh(); bump(); reveal(r.gift, 'Твой новый подарок'); render('home', true); });
     if (el.closest('#checkin')) return act(async () => {
@@ -346,13 +350,33 @@
   function openTopUp() {
     openSheet(`<h2 style="text-align:center;font-size:20px">Пополнить звёзды</h2>
       <p class="sub" style="text-align:center;margin:6px 0 16px">Оплата Telegram Stars — без карт, в два касания</p>
+      ${S.user.starter ? `<button class="pack pack--starter" data-starter><span class="pack__art">${giftSVG({ ...C.STARTER.gift })}</span><span class="pack__s">Стартовый набор<span class="pack__tag">1 раз</span><small>Редкий подарок + ★ ${C.STARTER.balance}</small></span><span class="pack__p">⭐ ${C.STARTER.stars}</span></button>` : ''}
       ${S.user.firstPurchase ? '<div class="offer" style="margin:0 0 12px;cursor:default"><span class="offer__ic">🎁</span><span class="offer__t"><b>Первая покупка ×2</b><small>Бонус равен оплаченной сумме</small></span><span class="offer__go">×2</span></div>' : ''}
       ${C.PACKS.map(p => { const x2 = S.user.firstPurchase ? p.stars : 0; return `<button class="pack" data-pack="${p.id}"><span class="star" style="font-size:26px">★</span><span class="pack__s">${fmt(p.stars + p.bonus + x2)}${x2 ? '<span class="pack__tag">×2</span>' : p.tag ? `<span class="pack__tag">${p.tag}</span>` : ''}<small>${x2 ? `<s>${fmt(p.stars + p.bonus)}</s> · первая покупка` : p.bonus ? `${fmt(p.stars)} + ${fmt(p.bonus)} бонус` : 'звёзд'}</small></span><span class="pack__p">⭐ ${fmt(p.stars)}</span></button>`; }).join('')}
       <p class="sub" style="text-align:center;font-size:12px;margin-top:10px">Звёзды Glint нельзя вывести — это игровая валюта. Условия: /terms в боте</p>`);
-    $('#sheetBody').querySelectorAll('[data-pack]').forEach(b => b.onclick = () => act(async () => {
-      if (DEMO) { const r = await api('/api/invoice', { pack: b.dataset.pack }); closeSheet(); await refresh(); bump(); notify('success'); toast(`Демо: +${fmt(r.demoCredited)} ★ без оплаты`); return render(tab, true); }
+    $('#sheetBody').querySelectorAll('[data-pack]').forEach(b => b.onclick = () => pay(b.dataset.pack));
+    const st = $('#sheetBody').querySelector('[data-starter]'); if (st) st.onclick = openStarter;
+  }
+  /* Стартовый набор: всё, что получит игрок, видно до оплаты (подарок и его признаки фиксированы) */
+  function openStarter() {
+    const ST = C.STARTER, g = { ...ST.gift, num: 0 }, t = TIERS[g.tier];
+    openSheet(`<h2 style="text-align:center;font-size:20px">Стартовый набор</h2>
+      <p class="sub" style="text-align:center;margin:6px 0 12px">Один раз на игрока. Ничего случайного: ты получишь ровно это</p>
+      <div class="detail__art" style="max-width:220px;margin:0 auto">${art(g)}</div>
+      <div class="glass" style="padding:12px 14px;border-radius:18px;margin:14px 0;font-size:14px;line-height:1.6">
+        🎁 <b>${MODELS[g.model].name}</b> · <span style="color:${t.c}">${t.name}</span><br/>
+        <span style="color:var(--mute)">${SKINS[g.skin].n} · ${BACKDROPS[g.bd].n} · ${SYMBOLS[g.sym].n}</span><br/>
+        ⭐ <b>${fmt(ST.balance)}</b> звёзд на баланс
+      </div>
+      <button class="btn btn--primary btn--block" id="buyStarter">Купить за ⭐ ${ST.stars}</button>
+      <p class="sub" style="text-align:center;font-size:12px;margin-top:10px">Бонус ×2 на первый пакет звёзд после этого останется</p>`);
+    $('#buyStarter').onclick = () => pay('starter');
+  }
+  function pay(pack) {
+    return act(async () => {
+      if (DEMO) { const r = await api('/api/invoice', { pack }); closeSheet(); await refresh(); bump(); notify('success'); if (r.gift) reveal(r.gift, 'Стартовый набор'); else toast(`Демо: +${fmt(r.demoCredited)} ★ без оплаты`); return render(tab, true); }
       if (!S.payments || !tg || !tg.openInvoice) throw new Error('Оплата доступна внутри Telegram');
-      const { link } = await api('/api/invoice', { pack: b.dataset.pack });
+      const { link } = await api('/api/invoice', { pack });
       closeSheet();
       tg.openInvoice(link, async status => {
         if (status !== 'paid') return status === 'failed' && toast('Оплата не прошла');
@@ -361,7 +385,7 @@
         for (let i = 0; i < 8; i++) { await sleep(1200); await refresh(); if (S.user.balance > before) break; }
         bump(); render(tab, true);
       });
-    }));
+    });
   }
   $('#topUp').onclick = () => S && openTopUp();
   $('#meBtn').onclick = () => S && render('pass');
