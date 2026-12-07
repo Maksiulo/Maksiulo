@@ -94,7 +94,8 @@ async function state(uid) {
   const checkedToday = u.last_checkin === today();
   return {
     user: { id: String(u.id), name: u.first_name, balance: Number(u.balance), xp: u.xp, level: level(u.xp),
-      pass: u.pass_season === SEASON, passClaimed: u.pass_claimed, streak: u.streak, checkedToday, firstPurchase: !packPaid, starter: !u.starter_at },
+      pass: u.pass_season === SEASON, passClaimed: u.pass_claimed, streak: u.streak, checkedToday, firstPurchase: !packPaid, starter: !u.starter_at,
+      rank: C.rankOf(u.xp), rankClaimed: u.rank_claimed, wheelExtra: u.wheel_extra },
     quests: C.QUESTS.map(x => ({ ...x, p: Math.min(q[x.k] || 0, x.n), claimed: (q.claimed || []).includes(x.k) })),
     items: items.map(g => ({ ...pub(g), price: g.price ? Number(g.price) : undefined })),
     drop: drop && { id: drop.id, title: drop.title, model: drop.model, tier: drop.tier, price: Number(drop.price), supply: drop.supply, minted: drop.minted, endsAt: drop.ends_at },
@@ -130,7 +131,10 @@ async function claimQuest(uid, k) {
     await c.query('UPDATE users SET quests = $2 WHERE id = $1', [uid, q]);
     await addBalance(c, uid, def.r, 'quest:' + k);
     await addXP(c, uid, 60);
-    return { stars: def.r };
+    // Все задания дня закрыты — бонусный спин колеса
+    const allDone = C.QUESTS.every(x => q.claimed.includes(x.k));
+    if (allDone) await c.query('UPDATE users SET wheel_extra = wheel_extra + $2 WHERE id = $1', [uid, C.QUESTS_ALL_SPINS]);
+    return { stars: def.r, spins: allDone ? C.QUESTS_ALL_SPINS : 0 };
   });
 }
 
@@ -272,6 +276,17 @@ async function claimPass(uid, lvl) {
   });
 }
 
+/* ---------- ранги ---------- */
+async function claimRank(uid) {
+  return tx(async c => {
+    const u = await lockUser(c, uid), r = C.rankOf(u.xp);
+    if (r <= u.rank_claimed) fail('Новых наград за ранг пока нет');
+    const spins = C.RANKS.slice(u.rank_claimed + 1, r + 1).reduce((s, x) => s + x.spins, 0);
+    await c.query('UPDATE users SET rank_claimed = $2, wheel_extra = wheel_extra + $3 WHERE id = $1', [uid, r, spins]);
+    return { rank: r, spins };
+  });
+}
+
 /* ---------- платежи Stars ---------- */
 async function refShare(c, uid, stars) {
   const ref = (await c.query('SELECT referrer FROM users WHERE id = $1', [uid])).rows[0];
@@ -336,5 +351,5 @@ async function stats() {
 
 module.exports = {
   GameError, upsertUser, state, checkin, claimQuest, mintDrop, createDrop, activeDrop, forge,
-  market, list, unlist, buy, giftLink, giftCancel, giftClaim, buyPass, claimPass, creditPayment, starterAvailable, stats,
+  market, list, unlist, buy, giftLink, giftCancel, giftClaim, buyPass, claimPass, creditPayment, starterAvailable, claimRank, stats,
 };

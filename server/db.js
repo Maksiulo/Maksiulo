@@ -77,6 +77,7 @@ CREATE INDEX IF NOT EXISTS users_coins_won ON users(coins_won DESC);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS starter_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS wheel_extra INT NOT NULL DEFAULT 0 CHECK (wheel_extra >= 0);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ads JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_claimed INT NOT NULL DEFAULT 0;
 `;
 
 async function migrate() { await pool.query(SCHEMA); }

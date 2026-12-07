@@ -137,9 +137,10 @@ window.GlintGames = function (ctx) {
       return `<path d="M0 0L${R * Math.cos(a0)} ${R * Math.sin(a0)}A${R} ${R} 0 0 1 ${R * Math.cos(a1)} ${R * Math.sin(a1)}Z" fill="${s.c}" opacity="${.35 + i * .1}"/>
         <text x="${R * .66 * Math.cos(am)}" y="${R * .66 * Math.sin(am)}" transform="rotate(${(i + .5) * seg} ${R * .66 * Math.cos(am)} ${R * .66 * Math.sin(am)})">${s.coins}</text>`;
     }).join('');
+    const bulbs = Array.from({ length: 20 }, (_, i) => { const a = i / 20 * Math.PI * 2; return `<circle class="bulb ${i % 2 ? 'b2' : ''}" cx="${(R + 4) * Math.cos(a)}" cy="${(R + 4) * Math.sin(a)}" r="3.2"/>`; }).join('');
     return `${head('Колесо дня', 'Аркада')}
       <div class="wheel-wrap"><div class="wheel-pin"></div>
-        <svg id="wheel" class="wheel" viewBox="-130 -130 260 260"><circle r="128" fill="#0e0e18" stroke="rgba(255,255,255,.15)" stroke-width="2"/>${parts}<circle r="22" fill="#0e0e18" stroke="rgba(255,255,255,.3)"/><text y="6" style="font-size:18px">🪙</text></svg></div>
+        <svg id="wheel" class="wheel" viewBox="-130 -130 260 260"><circle r="128" fill="#0e0e18" stroke="rgba(255,255,255,.15)" stroke-width="2"/>${parts}${bulbs}<circle r="22" fill="#0e0e18" stroke="rgba(255,255,255,.3)"/><text y="6" style="font-size:18px">🪙</text></svg></div>
       <div id="wheelCtl">${wheelCtl()}</div>
       <p class="sub" style="text-align:center;font-size:12px;margin-top:12px">Шансы: ${A.WHEEL.map(s => `${s.coins} — ${Math.round(s.w / total * 100)}%`).join(' · ')}</p>`;
   }
@@ -180,15 +181,18 @@ window.GlintGames = function (ctx) {
     const sb = document.querySelector('[data-arc="spin"]'); if (sb) sb.disabled = true;
     const seg = 360 / A.WHEEL.length, target = 360 * 6 + (360 - (r.index + .5) * seg);
     wheelAngle = wheelAngle - (wheelAngle % 360) + target;
-    const w = $('#wheel'); w.style.transform = `rotate(${wheelAngle}deg)`; FX.sfx.whoosh();
+    const w = $('#wheel'), wrap = w.parentElement, pin = wrap.querySelector('.wheel-pin');
+    wrap.classList.remove('won'); wrap.classList.add('spinning');
+    w.style.transform = `rotate(${wheelAngle}deg)`; FX.sfx.whoosh();
     // щелчки замедляются вместе с колесом
     const t0 = performance.now(); let last = 0;
     await new Promise(done => (function f(now) {
       const k = (now - t0) / 4100; if (k >= 1) return done();
-      const gap = 40 + Math.pow(k, 2.2) * 420; if (now - last > gap) { last = now; FX.sfx.tick(); haptic('light'); }
+      const gap = 40 + Math.pow(k, 2.2) * 420; if (now - last > gap) { last = now; FX.sfx.tick(); haptic('light'); pin.classList.remove('flick'); void pin.offsetWidth; pin.classList.add('flick'); }
       requestAnimationFrame(f);
     })(t0));
     await sleep(150);
+    wrap.classList.remove('spinning'); wrap.classList.add('won');
     const [x, y] = FX.center(w); notify('success'); r.got >= 500 ? FX.sfx.big() : FX.sfx.win();
     FX.burst(x, y, { colors: [A.WHEEL[r.index].c, '#fff', '#ffcc4d'], n: 60 + (r.got >= 500 ? 80 : 0), speed: 10, kind: r.got >= 200 ? 'confetti' : 'spark', g: .25, life: 1.4 });
     await FX.fly([x, y], '#arcCoins', { n: Math.min(14, 4 + Math.round(r.got / 80)) });

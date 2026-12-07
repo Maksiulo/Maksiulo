@@ -106,7 +106,17 @@
       const SG = C.STARTER.gift;
       const starter = u.starter ? `<button class="offer offer--starter" data-starter>
           <span class="offer__art">${giftSVG({ ...SG })}</span><span class="offer__t"><b>Стартовый набор</b><small>Редкий ${MODELS[SG.model].name} + ★ ${C.STARTER.balance}. Только один раз</small></span><span class="offer__go">⭐ ${C.STARTER.stars}</span></button>` : '';
+      const RK = C.RANKS, ri = u.rank, rk = RK[ri], nx = RK[ri + 1], pend = ri - u.rankClaimed;
+      const pendSpins = pend > 0 ? RK.slice(u.rankClaimed + 1, ri + 1).reduce((s, x) => s + x.spins, 0) : 0;
+      const rankTile = `<div class="tile tile--wide glass rank" style="--rk:${rk.c}">
+          <div class="rank__ic">${rk.ic}</div>
+          <div class="rank__t"><h3>Ранг: <b style="color:${rk.c}">${rk.n}</b></h3>
+            <p>${nx ? `До ранга «${nx.n}» ${fmt(nx.xp - S.user.xp)} XP · награда 🎡×${nx.spins}` : 'Максимальный ранг'}</p>
+            <div class="xp" style="margin:8px 0 0"><i style="width:${nx ? Math.min(100, (S.user.xp - rk.xp) / (nx.xp - rk.xp) * 100) : 100}%;background:${rk.c}"></i></div></div>
+          ${pendSpins ? `<button class="btn btn--primary rank__go" data-rank>Забрать 🎡×${pendSpins}</button>` : ''}
+        </div>`;
       return `${hero}${starter}${offer}
+      <section class="section bento">${rankTile}</section>
       <section class="section bento">
         <div class="tile tile--wide glass">
           <h3>Серия входов · ${u.streak} дн.</h3>
@@ -238,6 +248,11 @@
     if (tab === 'arcade') return G.onClick(el);
     const go = el.closest('[data-go]'); if (go) return render(go.dataset.go);
     if (el.closest('[data-starter]')) return openStarter();
+    const rb = el.closest('[data-rank]'); if (rb) return act(async () => {
+      const r = await api('/api/rank/claim', {}); const rk = C.RANKS[r.rank], [x, y] = FX.center(rb);
+      FX.burst(x, y, { colors: [rk.c, '#fff', '#ffcc4d'], n: 110, speed: 12, kind: 'confetti', g: .3, life: 1.6 }); FX.sfx.big(); notify('success'); haptic('heavy');
+      toast(`${rk.ic} Ранг «${rk.n}»: +${r.spins} спин(ов) колеса в Аркаде`); await refresh(); render('home', true);
+    });
     if (el.closest('[data-topup]')) return openTopUp();
     if (el.closest('#mintBtn')) return act(async () => { const r = await api('/api/drop/mint', {}); await refresh(); bump(); reveal(r.gift, 'Твой новый подарок'); render('home', true); });
     if (el.closest('#checkin')) return act(async () => {
@@ -250,7 +265,7 @@
       const qd = S.quests.find(x => x.k === q.dataset.q);
       if (qd.claimed) return;
       if (qd.p < qd.n) { toast('Сначала выполни задание'); return setTimeout(() => render({ forge: 'forge', send: 'vault', buy: 'market', mint: 'home' }[qd.k]), 500); }
-      return act(async () => { const r = await api('/api/quest', { k: qd.k }); rewardFly(q, r.stars); await refresh(); notify('success'); toast(`+${r.stars} ★ и +60 XP`); render('home', true); });
+      return act(async () => { const r = await api('/api/quest', { k: qd.k }); rewardFly(q, r.stars); await refresh(); notify('success'); toast(r.spins ? `Все задания дня! +${r.stars} ★ и 🎡 бонусный спин` : `+${r.stars} ★ и +60 XP`); if (r.spins) FX.burst(...FX.center(q), { colors: ['#ffcc4d', '#26e3c8', '#ff4d8d', '#fff'], n: 70, speed: 10, kind: 'confetti', g: .3, life: 1.4 }); render('home', true); });
     }
     const vf = el.closest('[data-vf]'); if (vf) { ui.vf = vf.dataset.vf; haptic(); return render('vault', true); }
     const mf = el.closest('[data-mf]'); if (mf) { ui.mf = mf.dataset.mf; haptic(); return render('market'); }

@@ -47,6 +47,17 @@
     STARTER: { stars: 99, balance: 150, gift: { model: 3, tier: 1, skin: 5, bd: 5, sym: 1 } },
     // Реклама за награду: досмотрел ролик — ещё один спин колеса. Лимит в сутки и минимальное время просмотра.
     ADS: { SPINS_PER_DAY: 3, MIN_WATCH_MS: 8000 },
+    // Ранги игрока по общему опыту. За каждый новый ранг — бесплатные спины колеса аркады.
+    RANKS: [
+      { n: 'Бронза', ic: '🥉', c: '#d08a4e', xp: 0, spins: 0 },
+      { n: 'Серебро', ic: '🥈', c: '#c9d3e6', xp: 400, spins: 1 },
+      { n: 'Золото', ic: '🥇', c: '#ffcc4d', xp: 1200, spins: 2 },
+      { n: 'Платина', ic: '💠', c: '#7fe7ff', xp: 3000, spins: 3 },
+      { n: 'Алмаз', ic: '💎', c: '#b98bff', xp: 6000, spins: 5 },
+      { n: 'Легенда', ic: '👑', c: '#ff4d8d', xp: 12000, spins: 8 },
+    ],
+    // Выполнил все задания дня — бонусный спин колеса
+    QUESTS_ALL_SPINS: 1,
     // Награда за вход: день серии 1..7, на 7-й день — гарантированный Эпик
     checkinReward: day => (day >= 7 ? { gift: 2 } : { stars: 20 + day * 5 }),
     QUESTS: [
@@ -79,6 +90,7 @@
         { coins: 200, w: 14, c: '#ffb23f' }, { coins: 500, w: 6, c: '#ff4d8d' }, { coins: 1000, w: 2, c: '#ffffff' },
       ],
     },
+    rankOf: xp => { let i = 0; while (i + 1 < C.RANKS.length && xp >= C.RANKS[i + 1].xp) i++; return i; },
     chickenMult: (k, p) => (k === 0 ? 1 : Math.floor((0.97 / Math.pow(p, k)) * 100) / 100),
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = C; else root.GLINT = C;
