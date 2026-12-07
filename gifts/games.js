@@ -41,12 +41,16 @@ window.GlintGames = function (ctx) {
         <div class="gc-art"><span style="font-size:46px">🐔</span></div>
         <div class="gc-t"><b>Курочка</b><small>Переведи через дорогу и забери вовремя${ARC.chicken ? ' · <span style="color:var(--accent2)">забег идёт</span>' : ''}</small></div><span class="gc-go">Играть</span>
       </button>
+      ${ARC.prize ? `<button class="offer tourney-prize" data-arc="prize"><span class="offer__ic">🏆</span><span class="offer__t"><b>Ты #${ARC.prize.place} прошлой недели!</b><small>Забери приз: бесплатные спины колеса</small></span><span class="offer__go">🎡×${ARC.prize.spins}</span></button>` : ''}
       <section class="section">
-        <div class="section__head"><h2>Лидеры аркады</h2><span>${ARC.rank ? 'ты #' + ARC.rank : 'выиграй, чтобы попасть'}</span></div>
+        <div class="section__head"><h2>Турнир недели</h2><span>${ARC.endsAt ? 'итоги через ' + left(ARC.endsAt) : ''}</span></div>
+        <div class="tile glass tourney"><p>Выигрывай монеты в Плинко и Курочке. Топ-10 недели получает спины колеса: ${window.GLINT.TOURNEY_SPINS.slice(0, 3).map((s, i) => ['🥇', '🥈', '🥉'][i] + ' ×' + s).join(' · ')} и дальше.</p>
+          <b class="tourney__me">${ARC.rank ? `Ты #${ARC.rank} · ${COIN} ${fmt(ARC.won)}` : 'Выиграй, чтобы попасть в таблицу'}</b></div>
         ${ARC.top.length ? ARC.top.map((t, i) => `<div class="lead glass ${t.me ? 'me' : ''}"><span class="lead__n">${['🥇', '🥈', '🥉'][i] || i + 1}</span><b>${esc(t.name)}</b><span>${COIN} ${fmt(t.won)}</span></div>`).join('') : '<div class="empty">Пока никого — стань первым</div>'}
       </section>
       <p class="sub" style="text-align:center;font-size:12px;margin-top:18px">Монеты нельзя купить, вывести или обменять на звёзды и подарки. Играем ради азарта, XP и места в таблице.</p>`;
   }
+  const left = iso => { const ms = Math.max(0, new Date(iso) - Date.now()), d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5); return d ? `${d} д ${h} ч` : `${h} ч ${Math.floor(ms % 36e5 / 6e4)} мин`; };
   function plinkoMini() {
     let s = '<svg viewBox="0 0 80 64" width="80" height="64">';
     for (let r = 0; r < 5; r++) for (let i = 0; i <= r; i++) s += `<circle cx="${40 + (i - r / 2) * 14}" cy="${8 + r * 11}" r="2.6" fill="rgba(255,255,255,.6)"/>`;
@@ -229,6 +233,11 @@ window.GlintGames = function (ctx) {
       else if (k === 'bonus') { const r = await api('/api/arcade/bonus', {}); ARC.bonusReady = false; notify('success'); FX.sfx.win(); await FX.fly(a, '#arcCoins', { n: 12 }); setCoins(r.coins); toast(`+${r.got} 🪙`); paint(); }
       else if (k === 'spin') { await spin(); }
       else if (k === 'ad') { await watchAd(); }
+      else if (k === 'prize') {
+        const r = await api('/api/arcade/tourney/claim', {}); const [x, y] = FX.center(a);
+        FX.burst(x, y, { colors: ['#ffcc4d', '#fff', '#ff4d8d', '#26e3c8'], n: 120, speed: 12, kind: 'confetti', g: .3, life: 1.6 }); FX.sfx.big(); notify('success');
+        toast(`🏆 #${r.place} недели: +${r.spins} спинов колеса`); await load(); paint();
+      }
       else if (k === 'start') {
         FX.sfx.pop();
         const bet = readBet(); if (!bet) return true;

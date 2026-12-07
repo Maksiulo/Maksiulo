@@ -58,6 +58,28 @@
     ],
     // Выполнил все задания дня — бонусный спин колеса
     QUESTS_ALL_SPINS: 1,
+    // Еженедельный турнир аркады: место по выигранным за неделю монетам → бесплатные спины колеса
+    TOURNEY_SPINS: [10, 6, 4, 2, 2, 1, 1, 1, 1, 1],
+    // Коллекции-сеты: собери нужные подарки — забери награду один раз. Ничего случайного.
+    SETS: [
+      { k: 'models', ic: '🧩', t: 'Все 8 моделей', d: 'Владей подарком каждой модели', n: 8, r: { stars: 300 } },
+      { k: 'rare', ic: '💙', t: 'Пять редких', d: 'Пять подарков редкости «Редкий» или выше', n: 5, r: { spins: 3 } },
+      { k: 'epic', ic: '💜', t: 'Эпичная тройка', d: 'Три подарка «Эпик» или выше', n: 3, r: { stars: 500 } },
+      { k: 'aurora', ic: '🌌', t: 'Северное сияние', d: 'Подарок с фоном «Аврора»', n: 1, r: { spins: 2 } },
+      { k: 'chrome', ic: '🪞', t: 'Хром', d: 'Подарок с узором «Хром»', n: 1, r: { spins: 5 } },
+    ],
+    // Прогресс сета по списку подарков игрока (общий код для сервера и демо)
+    setProgress: (k, items) => {
+      const own = items.filter(g => g.status !== 'burned');
+      if (k === 'models') return new Set(own.map(g => g.model)).size;
+      if (k === 'rare') return own.filter(g => g.tier >= 1).length;
+      if (k === 'epic') return own.filter(g => g.tier >= 2).length;
+      if (k === 'aurora') return own.filter(g => g.bd === 6).length;
+      if (k === 'chrome') return own.filter(g => g.skin === 7).length;
+      return 0;
+    },
+    // Ключ недели турнира: дата понедельника (UTC)
+    weekKey: (t = Date.now()) => { const d = new Date(t); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); },
     // Награда за вход: день серии 1..7, на 7-й день — гарантированный Эпик
     checkinReward: day => (day >= 7 ? { gift: 2 } : { stars: 20 + day * 5 }),
     QUESTS: [

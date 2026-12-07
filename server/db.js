@@ -78,6 +78,12 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS starter_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS wheel_extra INT NOT NULL DEFAULT 0 CHECK (wheel_extra >= 0);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ads JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_claimed INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS sets_claimed TEXT[] NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS arcade_week (
+  week TEXT NOT NULL, user_id BIGINT NOT NULL REFERENCES users(id), won BIGINT NOT NULL DEFAULT 0,
+  prize_claimed BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY (week, user_id)
+);
+CREATE INDEX IF NOT EXISTS arcade_week_top ON arcade_week(week, won DESC);
 `;
 
 async function migrate() { await pool.query(SCHEMA); }

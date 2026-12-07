@@ -249,6 +249,29 @@ const me = u => api(u, '/api/me').then(r => r.j);
       s = await me(Cc); assert.equal(s.user.wheelExtra, r.j.spins + C.QUESTS_ALL_SPINS);
       const a = (await api(Cc, '/api/arcade')).j; assert.equal(a.wheelReady, true);
     });
+    await t('турнир недели: таблица за неделю, приз прошлой недели один раз', async () => {
+      const Cc = { id: 1003, first_name: 'Cara' }, C = require('../../gifts/catalog.js');
+      let a = (await api(B, '/api/arcade')).j; assert.ok(a.endsAt); assert.ok(a.top.every(x => x.won > 0));
+      assert.equal((await api(Cc, '/api/arcade/tourney/claim', {})).status, 400);
+      await pool.query('INSERT INTO arcade_week(week, user_id, won) VALUES ($1, 1003, 999999)', [C.weekKey(Date.now() - 7 * 864e5)]);
+      a = (await api(Cc, '/api/arcade')).j; assert.deepEqual(a.prize, { place: 1, spins: C.TOURNEY_SPINS[0] });
+      const before = (await me(Cc)).user.wheelExtra;
+      const r = await api(Cc, '/api/arcade/tourney/claim', {}); assert.equal(r.status, 200); assert.equal(r.j.spins, C.TOURNEY_SPINS[0]);
+      assert.equal((await api(Cc, '/api/arcade/tourney/claim', {})).status, 400);
+      assert.equal((await me(Cc)).user.wheelExtra, before + C.TOURNEY_SPINS[0]);
+      assert.equal((await api(Cc, '/api/arcade')).j.prize, null);
+    });
+    await t('коллекции: награда только за собранный сет и один раз', async () => {
+      const Cc = { id: 1003, first_name: 'Cara' };
+      assert.equal((await api(Cc, '/api/set/claim', { k: 'rare' })).status, 400);
+      assert.equal((await api(Cc, '/api/set/claim', { k: 'nope' })).status, 400);
+      for (let i = 0; i < 4; i++) await pool.query(`INSERT INTO gifts(id, owner, model, tier, skin, bd, sym, num, origin) VALUES ($1, 1003, $2, 1, 0, 0, 0, 1, 'test')`, ['t' + i, i]);
+      const s = await me(Cc); assert.equal(s.sets.find(x => x.k === 'rare').p, 5);
+      const before = s.user.wheelExtra;
+      const r = await api(Cc, '/api/set/claim', { k: 'rare' }); assert.equal(r.status, 200); assert.equal(r.j.spins, 3);
+      assert.equal((await api(Cc, '/api/set/claim', { k: 'rare' })).status, 400);
+      const s2 = await me(Cc); assert.equal(s2.user.wheelExtra, before + 3); assert.ok(s2.sets.find(x => x.k === 'rare').claimed);
+    });
     await t('журнал сходится с балансами', async () => {
       const r = await pool.query('SELECT u.id, u.balance, COALESCE(sum(l.delta),0) s FROM users u LEFT JOIN ledger l ON l.user_id = u.id GROUP BY u.id');
       r.rows.forEach(x => assert.equal(Number(x.balance), Number(x.s)));
