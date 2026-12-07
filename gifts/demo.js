@@ -27,11 +27,12 @@
   const own = (gid, status = 'owned') => { const g = S.items.find(x => x.id === gid); if (!g) err('Это не твой подарок', 403); if (g.status !== status) err('Подарок сейчас недоступен'); return g; };
   const bump = k => { q()[k] = (q()[k] || 0) + 1; };
   const ar = () => (S.ar = S.ar || { coins: C.ARCADE.START, won: 0, bonus: null, wheel: null, run: null });
+  const adsDay = () => (S.ar.ads && S.ar.ads.d === today() ? S.ar.ads : (S.ar.ads = { d: today(), n: 0 }));
   const arBet = v => { const b = Math.floor(Number(v)); if (!(b >= C.ARCADE.MIN_BET && b <= C.ARCADE.MAX_BET)) err(`Ставка от ${C.ARCADE.MIN_BET} до ${C.ARCADE.MAX_BET}`); if (b > S.ar.coins) err('Не хватает монет', 402); return b; };
 
   const routes = {
     'GET /api/me': () => ({
-      user: { id: 'demo', name: 'Демо', balance: S.balance, xp: S.xp, level: level(S.xp), pass: S.pass, passClaimed: S.passClaimed, streak: S.streak, checkedToday: S.last === today() },
+      user: { id: 'demo', name: 'Демо', balance: S.balance, xp: S.xp, level: level(S.xp), pass: S.pass, passClaimed: S.passClaimed, streak: S.streak, checkedToday: S.last === today(), starter: !S.starter, firstPurchase: !S.paid },
       quests: C.QUESTS.map(x => ({ ...x, p: Math.min(q()[x.k] || 0, x.n), claimed: q().claimed.includes(x.k) })),
       items: [...S.items].sort((a, b) => b.tier - a.tier), drop: S.drop, volume24h: S.volume, season: 1, bot: '', payments: true, demo: true,
     }),
@@ -83,10 +84,13 @@
       S.passClaimed.push(r.lvl); let gift = null; if (r.stars) S.balance += r.stars; if (r.gift) S.items.push(gift = mint(r.gift.model, r.gift.tier));
       return { stars: r.stars || 0, gift };
     },
-    'GET /api/arcade': () => { ar(); return { coins: S.ar.coins, won: S.ar.won, rank: S.ar.won ? 4 : null, bonusReady: S.ar.bonus !== today(), wheelReady: S.ar.wheel !== today(),
+    'GET /api/arcade': () => { ar(); const ads = adsDay(); return { coins: S.ar.coins, won: S.ar.won, rank: S.ar.won ? 4 : null, bonusReady: S.ar.bonus !== today(), wheelReady: S.ar.wheel !== today() || S.ar.extra > 0,
+      wheelDaily: S.ar.wheel !== today(), wheelExtra: S.ar.extra || 0, adBlock: 'demo', adsLeft: C.ADS.SPINS_PER_DAY - ads.n,
       top: [{ name: 'Kirill', won: 48200 }, { name: 'Алина', won: 31500 }, { name: 'nika', won: 12900 }, ...(S.ar.won ? [{ name: 'Ты', won: S.ar.won, me: true }] : [])], chicken: S.ar.run }; },
     'POST /api/arcade/bonus': () => { ar(); if (S.ar.bonus === today()) err('Бонус уже получен'); S.ar.bonus = today(); S.ar.coins += C.ARCADE.DAILY; return { coins: S.ar.coins, got: C.ARCADE.DAILY }; },
-    'POST /api/arcade/wheel': () => { ar(); if (S.ar.wheel === today()) err('Колесо уже крутили сегодня'); S.ar.wheel = today(); const i = wroll(C.ARCADE.WHEEL); S.ar.coins += C.ARCADE.WHEEL[i].coins; return { index: i, got: C.ARCADE.WHEEL[i].coins, coins: S.ar.coins }; },
+    'POST /api/arcade/ad/start': () => { ar(); if (adsDay().n >= C.ADS.SPINS_PER_DAY) err('На сегодня рекламные спины закончились'); return { ok: true }; },
+    'POST /api/arcade/ad/reward': () => { ar(); const a = adsDay(); if (a.n >= C.ADS.SPINS_PER_DAY) err('На сегодня рекламные спины закончились'); a.n++; S.ar.extra = (S.ar.extra || 0) + 1; return { wheelExtra: S.ar.extra, adsLeft: C.ADS.SPINS_PER_DAY - a.n }; },
+    'POST /api/arcade/wheel': () => { ar(); if (S.ar.wheel === today()) { if (!(S.ar.extra > 0)) err('Колесо уже крутили сегодня'); S.ar.extra--; } else S.ar.wheel = today(); const i = wroll(C.ARCADE.WHEEL); S.ar.coins += C.ARCADE.WHEEL[i].coins; return { index: i, got: C.ARCADE.WHEEL[i].coins, coins: S.ar.coins }; },
     'POST /api/arcade/plinko': b => {
       ar(); const bet = arBet(b.bet), t = C.ARCADE.PLINKO[b.risk] || err('Неверный риск');
       const path = Array.from({ length: C.ARCADE.PLINKO_ROWS }, () => rint(2)), slot = path.reduce((s, x) => s + x, 0), win = Math.floor(bet * t[slot]);
@@ -104,7 +108,13 @@
       ar(); const g = S.ar.run || err('Нет активного забега'); if (!g.step) err('Сделай хотя бы один шаг');
       const win = Math.floor(g.bet * C.chickenMult(g.step, C.ARCADE.CHICKEN.risk[g.risk])); S.ar.coins += win; S.ar.won += Math.max(0, win - g.bet); S.ar.run = null; return { win, step: g.step, coins: S.ar.coins };
     },
-    'POST /api/invoice': b => { const p = C.PACKS.find(x => x.id === b.pack); S.balance += p.stars + p.bonus; return { demoCredited: p.stars + p.bonus }; },
+    'POST /api/invoice': b => {
+      if (b.pack === 'starter') {
+        if (S.starter) err('Стартовый набор уже куплен'); S.starter = true; S.balance += C.STARTER.balance;
+        const g = { ...mint(0, 0), ...C.STARTER.gift }; S.items.push(g); return { demoCredited: C.STARTER.balance, gift: g };
+      }
+      const p = C.PACKS.find(x => x.id === b.pack), x2 = S.paid ? 0 : p.stars; S.paid = true; S.balance += p.stars + p.bonus + x2; return { demoCredited: p.stars + p.bonus + x2 };
+    },
   };
 
   window.GlintDemo = {

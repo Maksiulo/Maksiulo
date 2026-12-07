@@ -81,19 +81,20 @@ async function activeDrop(c = pool) {
 }
 
 async function state(uid) {
-  const [u, items, drop, vol] = await Promise.all([
+  const [u, items, drop, vol, packPaid] = await Promise.all([
     pool.query('SELECT * FROM users WHERE id = $1', [uid]).then(r => r.rows[0]),
     pool.query(`SELECT g.*, l.price FROM gifts g LEFT JOIN listings l ON l.gift_id = g.id
                 WHERE g.owner = $1 AND g.status IN ('owned','listed','gifting') ORDER BY g.tier DESC, g.created_at DESC`, [uid]).then(r => r.rows),
     activeDrop(),
     pool.query(`SELECT COALESCE(sum(price),0)::bigint AS v FROM sales WHERE at > now() - interval '24 hours'`).then(r => Number(r.rows[0].v)),
+    pool.query(`SELECT 1 FROM payments WHERE user_id = $1 AND payload LIKE 'pack:%' LIMIT 1`, [uid]).then(r => r.rowCount > 0),
   ]);
   if (!u) fail('Пользователь не найден', 404);
   const q = questsOf(u);
   const checkedToday = u.last_checkin === today();
   return {
     user: { id: String(u.id), name: u.first_name, balance: Number(u.balance), xp: u.xp, level: level(u.xp),
-      pass: u.pass_season === SEASON, passClaimed: u.pass_claimed, streak: u.streak, checkedToday, firstPurchase: Number(u.stars_paid) === 0 },
+      pass: u.pass_season === SEASON, passClaimed: u.pass_claimed, streak: u.streak, checkedToday, firstPurchase: !packPaid, starter: !u.starter_at },
     quests: C.QUESTS.map(x => ({ ...x, p: Math.min(q[x.k] || 0, x.n), claimed: (q.claimed || []).includes(x.k) })),
     items: items.map(g => ({ ...pub(g), price: g.price ? Number(g.price) : undefined })),
     drop: drop && { id: drop.id, title: drop.title, model: drop.model, tier: drop.tier, price: Number(drop.price), supply: drop.supply, minted: drop.minted, endsAt: drop.ends_at },
@@ -272,25 +273,53 @@ async function claimPass(uid, lvl) {
 }
 
 /* ---------- платежи Stars ---------- */
+async function refShare(c, uid, stars) {
+  const ref = (await c.query('SELECT referrer FROM users WHERE id = $1', [uid])).rows[0];
+  if (!ref || !ref.referrer) return { referrer: null, refBonus: 0 };
+  const refBonus = Math.floor(stars * C.REF_SHARE);
+  if (refBonus > 0) await addBalance(c, ref.referrer, refBonus, 'ref:' + uid);
+  return { referrer: ref.referrer, refBonus };
+}
+async function starterAvailable(uid) {
+  const r = await pool.query('SELECT starter_at FROM users WHERE id = $1', [uid]);
+  return !!r.rowCount && !r.rows[0].starter_at;
+}
 async function creditPayment(uid, chargeId, stars, payload) {
+  if (payload === 'starter') return creditStarter(uid, chargeId, stars);
   const pack = C.PACKS.find(p => 'pack:' + p.id === payload);
   if (!pack || pack.stars !== stars) throw new Error(`Payment mismatch ${payload} ${stars}`);
   return tx(async c => {
-    // Первая покупка — звёзды ×2 (бонус равен оплаченной сумме)
-    const first = !(await c.query('SELECT 1 FROM payments WHERE user_id = $1 LIMIT 1', [uid])).rowCount;
+    // Первая покупка пакета — звёзды ×2 (бонус равен оплаченной сумме). Стартовый набор её не сжигает.
+    const first = !(await c.query(`SELECT 1 FROM payments WHERE user_id = $1 AND payload LIKE 'pack:%' LIMIT 1`, [uid])).rowCount;
     const credited = pack.stars + pack.bonus + (first ? pack.stars : 0);
     const ins = await c.query('INSERT INTO payments(charge_id, user_id, stars, credited, payload) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',
       [chargeId, uid, stars, credited, payload]);
     if (!ins.rowCount) return { duplicate: true };
     await addBalance(c, uid, credited, 'topup:' + chargeId);
     await c.query('UPDATE users SET stars_paid = stars_paid + $2 WHERE id = $1', [uid, stars]);
-    const ref = (await c.query('SELECT referrer FROM users WHERE id = $1', [uid])).rows[0];
-    let refBonus = 0;
-    if (ref && ref.referrer) {
-      refBonus = Math.floor(stars * C.REF_SHARE);
-      if (refBonus > 0) await addBalance(c, ref.referrer, refBonus, 'ref:' + uid);
+    return { credited, first, ...(await refShare(c, uid, stars)) };
+  });
+}
+/* Стартовый набор: подарок с фиксированными признаками + звёзды. Если игрок каким-то образом
+   оплатил его второй раз (две вкладки), он получает уплаченную сумму звёздами, а не второй подарок. */
+async function creditStarter(uid, chargeId, stars) {
+  const S = C.STARTER;
+  if (stars !== S.stars) throw new Error(`Payment mismatch starter ${stars}`);
+  return tx(async c => {
+    const u = await lockUser(c, uid);
+    const again = !!u.starter_at, credited = again ? stars : S.balance;
+    const ins = await c.query('INSERT INTO payments(charge_id, user_id, stars, credited, payload) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',
+      [chargeId, uid, stars, credited, 'starter']);
+    if (!ins.rowCount) return { duplicate: true };
+    let gift = null;
+    if (!again) {
+      await c.query('UPDATE users SET starter_at = now() WHERE id = $1', [uid]);
+      const g = S.gift;
+      gift = await mintGift(c, uid, g.model, g.tier, 'starter', { skin: g.skin, bd: g.bd, sym: g.sym });
     }
-    return { credited, first, referrer: ref && ref.referrer, refBonus };
+    await addBalance(c, uid, credited, 'starter:' + chargeId);
+    await c.query('UPDATE users SET stars_paid = stars_paid + $2 WHERE id = $1', [uid, stars]);
+    return { credited, starter: true, gift, again, ...(await refShare(c, uid, stars)) };
   });
 }
 
@@ -307,5 +336,5 @@ async function stats() {
 
 module.exports = {
   GameError, upsertUser, state, checkin, claimQuest, mintDrop, createDrop, activeDrop, forge,
-  market, list, unlist, buy, giftLink, giftCancel, giftClaim, buyPass, claimPass, creditPayment, stats,
+  market, list, unlist, buy, giftLink, giftCancel, giftClaim, buyPass, claimPass, creditPayment, starterAvailable, stats,
 };

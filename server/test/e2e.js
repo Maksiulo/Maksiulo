@@ -46,7 +46,7 @@ const me = u => api(u, '/api/me').then(r => r.j);
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
   await new Promise(r => mock.listen(TG_PORT, r));
-  const srv = spawn('node', ['index.js'], { cwd: __dirname + '/..', env: { ...process.env, PORT, BOT_TOKEN: TOKEN, TG_API: `http://127.0.0.1:${TG_PORT}`, PUBLIC_URL: BASE, ADMIN_ID: '1001', RATE_LIMIT: '100000' }, stdio: ['ignore', 'inherit', 'inherit'] });
+  const srv = spawn('node', ['index.js'], { cwd: __dirname + '/..', env: { ...process.env, PORT, BOT_TOKEN: TOKEN, TG_API: `http://127.0.0.1:${TG_PORT}`, PUBLIC_URL: BASE, ADMIN_ID: '1001', RATE_LIMIT: '100000', ADSGRAM_BLOCK_ID: '123', ADS_MIN_WATCH_MS: '300' }, stdio: ['ignore', 'inherit', 'inherit'] });
   for (let i = 0; i < 50; i++) { try { await fetch(BASE + '/health'); break; } catch (e) { await new Promise(r => setTimeout(r, 200)); } }
   let passed = 0; const t = async (name, fn) => { await fn(); passed++; console.log('  ✓', name); };
   try {
@@ -192,6 +192,48 @@ const me = u => api(u, '/api/me').then(r => r.j);
       }
       assert.equal((await api(B, '/api/arcade')).j.chicken, null);
       const top = (await api(B, '/api/arcade')).j.top; assert.ok(Array.isArray(top));
+    });
+    await t('стартовый набор: один раз, фиксированный подарок, ×2 на пакет сохраняется', async () => {
+      const Cc = { id: 1003, first_name: 'Cara' }, C = require('../../gifts/catalog.js'), SG = C.STARTER.gift;
+      let s = await me(Cc); assert.equal(s.user.starter, true); assert.equal(s.user.firstPurchase, true);
+      const inv = await api(Cc, '/api/invoice', { pack: 'starter' }); assert.equal(inv.status, 200); assert.ok(inv.j.link.includes('starter'));
+      const n = answers.length;
+      await hook({ update_id: uid++, pre_checkout_query: { id: 'pcs1', from: Cc, currency: 'XTR', total_amount: C.STARTER.stars, invoice_payload: 'starter' } });
+      await hook({ update_id: uid++, pre_checkout_query: { id: 'pcs2', from: Cc, currency: 'XTR', total_amount: 1, invoice_payload: 'starter' } });
+      assert.equal(answers[n].ok, true); assert.equal(answers[n + 1].ok, false);
+      await hook(pay(Cc, C.STARTER.stars, 'starter', 'chs1')); await hook(pay(Cc, C.STARTER.stars, 'starter', 'chs1'));
+      s = await me(Cc);
+      assert.equal(s.user.balance, C.STARTER.balance); assert.equal(s.user.starter, false); assert.equal(s.user.firstPurchase, true);
+      const g = s.items.filter(x => x.tier === SG.tier && x.model === SG.model && x.skin === SG.skin && x.bd === SG.bd && x.sym === SG.sym);
+      assert.equal(g.length, 1);
+      assert.equal((await api(Cc, '/api/invoice', { pack: 'starter' })).status, 400);
+      await hook({ update_id: uid++, pre_checkout_query: { id: 'pcs3', from: Cc, currency: 'XTR', total_amount: C.STARTER.stars, invoice_payload: 'starter' } });
+      assert.equal(answers.at(-1).ok, false);
+      // повторная оплата (две вкладки): звёзды вместо второго подарка
+      await hook(pay(Cc, C.STARTER.stars, 'starter', 'chs2'));
+      s = await me(Cc); assert.equal(s.user.balance, C.STARTER.balance + C.STARTER.stars); assert.equal(s.items.length, 3);
+      await hook(pay(Cc, 250, 'pack:p250', 'chs3'));
+      assert.equal((await me(Cc)).user.balance, C.STARTER.balance + C.STARTER.stars + 500);
+    });
+    await t('реклама за спин: только start → reward, не раньше времени, лимит в сутки', async () => {
+      const C = require('../../gifts/catalog.js');
+      let a = (await api(B, '/api/arcade')).j; assert.equal(a.wheelReady, false); assert.equal(a.adBlock, '123'); assert.equal(a.adsLeft, C.ADS.SPINS_PER_DAY);
+      assert.equal((await api(B, '/api/arcade/ad/reward', {})).status, 400);
+      assert.equal((await api(B, '/api/arcade/ad/start', {})).status, 200);
+      assert.equal((await api(B, '/api/arcade/ad/reward', {})).status, 400);
+      await new Promise(r => setTimeout(r, 350));
+      const r = await api(B, '/api/arcade/ad/reward', {}); assert.equal(r.status, 200); assert.equal(r.j.wheelExtra, 1);
+      assert.equal((await api(B, '/api/arcade/ad/reward', {})).status, 400);
+      a = (await api(B, '/api/arcade')).j; assert.equal(a.wheelReady, true); assert.equal(a.wheelDaily, false);
+      assert.equal((await api(B, '/api/arcade/wheel', {})).status, 200);
+      assert.equal((await api(B, '/api/arcade/wheel', {})).status, 400);
+      for (let i = 1; i < C.ADS.SPINS_PER_DAY; i++) {
+        assert.equal((await api(B, '/api/arcade/ad/start', {})).status, 200);
+        await new Promise(r => setTimeout(r, 350));
+        assert.equal((await api(B, '/api/arcade/ad/reward', {})).status, 200);
+      }
+      assert.equal((await api(B, '/api/arcade/ad/start', {})).status, 400);
+      a = (await api(B, '/api/arcade')).j; assert.equal(a.adsLeft, 0); assert.equal(a.wheelExtra, C.ADS.SPINS_PER_DAY - 1);
     });
     await t('журнал сходится с балансами', async () => {
       const r = await pool.query('SELECT u.id, u.balance, COALESCE(sum(l.delta),0) s FROM users u LEFT JOIN ledger l ON l.user_id = u.id GROUP BY u.id');

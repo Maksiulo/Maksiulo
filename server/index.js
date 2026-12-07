@@ -92,7 +92,19 @@ const routes = {
   'POST /api/arcade/chicken/start': ({ uid, body }) => arcade.chickenStart(uid, body.bet, String(body.risk)),
   'POST /api/arcade/chicken/step': ({ uid }) => arcade.chickenStep(uid),
   'POST /api/arcade/chicken/cash': ({ uid }) => arcade.chickenCash(uid),
-  'POST /api/invoice': async ({ body }) => {
+  'POST /api/arcade/ad/start': ({ uid }) => arcade.adStart(uid),
+  'POST /api/arcade/ad/reward': ({ uid }) => arcade.adReward(uid),
+  'POST /api/invoice': async ({ uid, body }) => {
+    if (body.pack === 'starter') {
+      if (!(await game.starterAvailable(uid))) throw new game.GameError('Стартовый набор уже куплен');
+      const S = C.STARTER;
+      const link = await tg.call('createInvoiceLink', {
+        title: 'Стартовый набор Glint',
+        description: `Редкий подарок ${C.MODELS[S.gift.model].name} и ${S.balance} звёзд на баланс. Один раз на игрока.`,
+        payload: 'starter', currency: 'XTR', prices: [{ label: 'Стартовый набор', amount: S.stars }],
+      });
+      return { link };
+    }
     const pack = C.PACKS.find(p => p.id === body.pack);
     if (!pack) throw new game.GameError('Нет такого пакета');
     const link = await tg.call('createInvoiceLink', {
@@ -129,12 +141,18 @@ const TERMS = `<b>Условия Glint</b>
 • Монеты аркады (🪙) бесплатные: их нельзя купить, вывести или обменять на звёзды и подарки.
 • Подарки — цифровые коллекционные предметы для игры, обмена и подарков. Это не инвестиция: их цена не гарантирована.
 • Случайные только внешние признаки подарков. Редкость в дропе и Кузне всегда указана заранее.
-• Первая покупка звёзд удваивается: бонус равен оплаченной сумме.
+• Первая покупка пакета звёзд удваивается: бонус равен оплаченной сумме.
+• Стартовый набор можно купить один раз. Его состав (подарок и все его признаки) показан до оплаты.
+• Рекламу смотреть не обязательно. За просмотр даётся только бесплатный спин колеса аркады.
 • Возврат по покупкам — через /paysupport в течение 14 дней, если звёзды ещё не потрачены.`;
 
 async function onUpdate(u) {
   if (u.pre_checkout_query) {
     const q = u.pre_checkout_query, pack = C.PACKS.find(p => 'pack:' + p.id === q.invoice_payload);
+    if (q.invoice_payload === 'starter') {
+      const ok = q.currency === 'XTR' && q.total_amount === C.STARTER.stars && await game.starterAvailable(q.from.id);
+      return tg.call('answerPreCheckoutQuery', ok ? { pre_checkout_query_id: q.id, ok: true } : { pre_checkout_query_id: q.id, ok: false, error_message: 'Стартовый набор уже куплен' });
+    }
     const ok = !!pack && q.currency === 'XTR' && q.total_amount === pack.stars;
     return tg.call('answerPreCheckoutQuery', ok ? { pre_checkout_query_id: q.id, ok: true } : { pre_checkout_query_id: q.id, ok: false, error_message: 'Пакет устарел, открой магазин заново' });
   }
@@ -145,7 +163,8 @@ async function onUpdate(u) {
     await game.upsertUser(m.from, '');
     const r = await game.creditPayment(m.from.id, p.telegram_payment_charge_id, p.total_amount, p.invoice_payload);
     if (r.duplicate) return;
-    notify(m.chat.id, `✅ Начислено ★ ${r.credited}${r.first ? ' — первая покупка ×2 🎉' : ''}. Спасибо!`, appButton('Открыть Glint'));
+    if (r.starter) notify(m.chat.id, r.again ? `Стартовый набор уже был куплен, поэтому начислили ★ ${r.credited} на баланс.` : `🎁 Стартовый набор: подарок <b>${giftName(r.gift)}</b> и ★ ${r.credited} на баланс. Спасибо!`, appButton('Открыть Glint'));
+    else notify(m.chat.id, `✅ Начислено ★ ${r.credited}${r.first ? ' — первая покупка ×2 🎉' : ''}. Спасибо!`, appButton('Открыть Glint'));
     if (r.referrer && r.refBonus) notify(r.referrer, `🤝 Твой друг пополнил баланс — тебе +★ ${r.refBonus}`);
     return;
   }

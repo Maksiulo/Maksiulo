@@ -34,14 +34,15 @@ async function gameXP(c, u) {
 
 async function info(uid) {
   const [u, top, live] = await Promise.all([
-    pool.query('SELECT id, coins, coins_won, coins_bonus, wheel_day FROM users WHERE id = $1', [uid]).then(r => r.rows[0]),
+    pool.query('SELECT id, coins, coins_won, coins_bonus, wheel_day, wheel_extra, ads FROM users WHERE id = $1', [uid]).then(r => r.rows[0]),
     pool.query('SELECT id, first_name, coins_won FROM users WHERE coins_won > 0 ORDER BY coins_won DESC LIMIT 10').then(r => r.rows),
     pool.query(`SELECT id, bet, risk, step FROM chicken WHERE user_id = $1 AND status = 'live'`, [uid]).then(r => r.rows[0]),
   ]);
   const rank = u.coins_won > 0 ? Number((await pool.query('SELECT count(*) + 1 AS r FROM users WHERE coins_won > $1', [u.coins_won])).rows[0].r) : null;
   return {
     coins: Number(u.coins), won: Number(u.coins_won), rank,
-    bonusReady: u.coins_bonus !== today(), wheelReady: u.wheel_day !== today(),
+    bonusReady: u.coins_bonus !== today(), wheelReady: u.wheel_day !== today() || u.wheel_extra > 0, wheelDaily: u.wheel_day !== today(),
+    wheelExtra: u.wheel_extra, adBlock: AD_BLOCK || null, adsLeft: AD_BLOCK ? Math.max(0, C.ADS.SPINS_PER_DAY - adsToday(u).n) : 0,
     top: top.map(t => ({ name: t.first_name, won: Number(t.coins_won), me: String(t.id) === String(uid) })),
     chicken: live ? { id: live.id, bet: Number(live.bet), risk: live.risk, step: live.step } : null,
   };
@@ -59,13 +60,43 @@ async function bonus(uid) {
 async function wheel(uid) {
   return tx(async c => {
     const u = await lock(c, uid);
-    if (u.wheel_day === today()) fail('Колесо уже крутили сегодня');
+    const daily = u.wheel_day !== today();
+    if (!daily && u.wheel_extra < 1) fail('Колесо уже крутили сегодня');
     const total = A.WHEEL.reduce((s, x) => s + x.w, 0);
     let r = crypto.randomInt(total), i = 0;
     for (; i < A.WHEEL.length; i++) if ((r -= A.WHEEL[i].w) < 0) break;
     const seg = A.WHEEL[i];
-    await c.query('UPDATE users SET wheel_day = $2 WHERE id = $1', [uid, today()]);
+    if (daily) await c.query('UPDATE users SET wheel_day = $2 WHERE id = $1', [uid, today()]);
+    else await c.query('UPDATE users SET wheel_extra = wheel_extra - 1 WHERE id = $1', [uid]);
     return { index: i, got: seg.coins, coins: await coins(c, uid, seg.coins) };
+  });
+}
+
+/* ---------- реклама за награду ----------
+   ADSGRAM_BLOCK_ID — id блока «Reward» в кабинете AdsGram. Без него кнопка рекламы не показывается.
+   Сервер выдаёт награду только после start → reward, не раньше MIN_WATCH_MS и не больше SPINS_PER_DAY в сутки:
+   так спин нельзя «накрутить» запросами, даже если подделать ответ SDK. */
+const AD_BLOCK = process.env.ADSGRAM_BLOCK_ID || '';
+const MIN_WATCH_MS = Number(process.env.ADS_MIN_WATCH_MS || C.ADS.MIN_WATCH_MS);
+const adsToday = u => (u.ads && u.ads.d === today() ? u.ads : { d: today(), n: 0 });
+async function adStart(uid) {
+  if (!AD_BLOCK) fail('Реклама не настроена', 404);
+  return tx(async c => {
+    const u = await lock(c, uid), a = adsToday(u);
+    if (a.n >= C.ADS.SPINS_PER_DAY) fail('На сегодня рекламные спины закончились');
+    await c.query('UPDATE users SET ads = $2 WHERE id = $1', [uid, { ...a, t: Date.now() }]);
+    return { ok: true, left: C.ADS.SPINS_PER_DAY - a.n };
+  });
+}
+async function adReward(uid) {
+  if (!AD_BLOCK) fail('Реклама не настроена', 404);
+  return tx(async c => {
+    const u = await lock(c, uid), a = adsToday(u);
+    if (!a.t || Date.now() - a.t < MIN_WATCH_MS) fail('Досмотри рекламу до конца');
+    if (a.n >= C.ADS.SPINS_PER_DAY) fail('На сегодня рекламные спины закончились');
+    const n = a.n + 1;
+    const r = await c.query('UPDATE users SET ads = $2, wheel_extra = wheel_extra + 1 WHERE id = $1 RETURNING wheel_extra', [uid, { d: a.d, n }]);
+    return { wheelExtra: r.rows[0].wheel_extra, adsLeft: C.ADS.SPINS_PER_DAY - n };
   });
 }
 
@@ -132,4 +163,4 @@ async function chickenCash(uid) {
   });
 }
 
-module.exports = { info, bonus, wheel, plinko, chickenStart, chickenStep, chickenCash };
+module.exports = { info, bonus, wheel, adStart, adReward, plinko, chickenStart, chickenStep, chickenCash };
