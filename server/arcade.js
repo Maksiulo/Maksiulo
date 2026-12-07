@@ -22,6 +22,8 @@ async function lock(c, uid) {
 async function coins(c, uid, delta, won = 0) {
   const r = await c.query('UPDATE users SET coins = coins + $2, coins_won = coins_won + $3 WHERE id = $1 AND coins + $2 >= 0 RETURNING coins', [uid, delta, won]);
   if (!r.rowCount) fail('Не хватает монет — забери бонус дня или крутани колесо', 402);
+  if (won > 0) await c.query(`INSERT INTO arcade_week(week, user_id, won) VALUES ($1,$2,$3)
+    ON CONFLICT (week, user_id) DO UPDATE SET won = arcade_week.won + EXCLUDED.won`, [C.weekKey(), uid, won]);
   return Number(r.rows[0].coins);
 }
 /* XP за игры с дневным лимитом, чтобы пропуск нельзя было «нафармить» */
@@ -32,20 +34,47 @@ async function gameXP(c, u) {
   await c.query('UPDATE users SET xp = xp + $2, arcade_xp = $3 WHERE id = $1', [u.id, A.XP_PER_GAME, x]);
 }
 
+/* Место игрока в турнире недели (1..), null если не играл */
+async function placeOf(c, week, uid) {
+  const me = (await c.query('SELECT won, prize_claimed FROM arcade_week WHERE week = $1 AND user_id = $2', [week, uid])).rows[0];
+  if (!me || Number(me.won) <= 0) return { place: null, row: me };
+  const r = await c.query('SELECT count(*) + 1 AS p FROM arcade_week WHERE week = $1 AND won > $2', [week, me.won]);
+  return { place: Number(r.rows[0].p), row: me };
+}
+const prevWeek = () => C.weekKey(Date.now() - 7 * 864e5);
+
 async function info(uid) {
-  const [u, top, live] = await Promise.all([
+  const week = C.weekKey();
+  const [u, top, live, cur, prev] = await Promise.all([
     pool.query('SELECT id, coins, coins_won, coins_bonus, wheel_day, wheel_extra, ads FROM users WHERE id = $1', [uid]).then(r => r.rows[0]),
-    pool.query('SELECT id, first_name, coins_won FROM users WHERE coins_won > 0 ORDER BY coins_won DESC LIMIT 10').then(r => r.rows),
+    pool.query(`SELECT u.id, u.first_name, w.won FROM arcade_week w JOIN users u ON u.id = w.user_id
+                WHERE w.week = $1 AND w.won > 0 ORDER BY w.won DESC, w.user_id LIMIT 10`, [week]).then(r => r.rows),
     pool.query(`SELECT id, bet, risk, step FROM chicken WHERE user_id = $1 AND status = 'live'`, [uid]).then(r => r.rows[0]),
+    placeOf(pool, week, uid),
+    placeOf(pool, prevWeek(), uid),
   ]);
-  const rank = u.coins_won > 0 ? Number((await pool.query('SELECT count(*) + 1 AS r FROM users WHERE coins_won > $1', [u.coins_won])).rows[0].r) : null;
+  const ends = new Date(week + 'T00:00:00Z').getTime() + 7 * 864e5;
+  const prize = prev.place && prev.place <= C.TOURNEY_SPINS.length && !prev.row.prize_claimed ? { place: prev.place, spins: C.TOURNEY_SPINS[prev.place - 1] } : null;
   return {
-    coins: Number(u.coins), won: Number(u.coins_won), rank,
+    coins: Number(u.coins), won: cur.row ? Number(cur.row.won) : 0, rank: cur.place, endsAt: new Date(ends).toISOString(), prize,
     bonusReady: u.coins_bonus !== today(), wheelReady: u.wheel_day !== today() || u.wheel_extra > 0, wheelDaily: u.wheel_day !== today(),
     wheelExtra: u.wheel_extra, adBlock: AD_BLOCK || null, adsLeft: AD_BLOCK ? Math.max(0, C.ADS.SPINS_PER_DAY - adsToday(u).n) : 0,
-    top: top.map(t => ({ name: t.first_name, won: Number(t.coins_won), me: String(t.id) === String(uid) })),
+    top: top.map(t => ({ name: t.first_name, won: Number(t.won), me: String(t.id) === String(uid) })),
     chicken: live ? { id: live.id, bet: Number(live.bet), risk: live.risk, step: live.step } : null,
   };
+}
+/* Приз за прошлую неделю: только спины колеса, один раз */
+async function tourneyClaim(uid) {
+  return tx(async c => {
+    await lock(c, uid);
+    const week = prevWeek(), p = await placeOf(c, week, uid);
+    if (!p.place || p.place > C.TOURNEY_SPINS.length) fail('Призов за прошлую неделю нет');
+    const r = await c.query('UPDATE arcade_week SET prize_claimed = true WHERE week = $1 AND user_id = $2 AND NOT prize_claimed', [week, uid]);
+    if (!r.rowCount) fail('Приз уже получен');
+    const spins = C.TOURNEY_SPINS[p.place - 1];
+    await c.query('UPDATE users SET wheel_extra = wheel_extra + $2 WHERE id = $1', [uid, spins]);
+    return { place: p.place, spins };
+  });
 }
 
 async function bonus(uid) {
@@ -163,4 +192,4 @@ async function chickenCash(uid) {
   });
 }
 
-module.exports = { info, bonus, wheel, adStart, adReward, plinko, chickenStart, chickenStep, chickenCash };
+module.exports = { info, tourneyClaim, bonus, wheel, adStart, adReward, plinko, chickenStart, chickenStep, chickenCash };

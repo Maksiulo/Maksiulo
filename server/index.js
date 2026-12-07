@@ -83,10 +83,12 @@ const routes = {
     notify(r.fromId, `🎁 ${esc(user.first_name)} забрал(а) твой подарок <b>${giftName(r.gift)}</b>!`);
     return { gift: r.gift, from: r.from };
   },
+  'POST /api/set/claim': ({ uid, body }) => game.claimSet(uid, String(body.k)),
   'POST /api/rank/claim': ({ uid }) => game.claimRank(uid),
   'POST /api/pass/buy': ({ uid }) => game.buyPass(uid),
   'POST /api/pass/claim': ({ uid, body }) => game.claimPass(uid, body.lvl),
   'GET /api/arcade': ({ uid }) => arcade.info(uid),
+  'POST /api/arcade/tourney/claim': ({ uid }) => arcade.tourneyClaim(uid),
   'POST /api/arcade/bonus': ({ uid }) => arcade.bonus(uid),
   'POST /api/arcade/wheel': ({ uid }) => arcade.wheel(uid),
   'POST /api/arcade/plinko': ({ uid, body }) => arcade.plinko(uid, body.bet, String(body.risk)),

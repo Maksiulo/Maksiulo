@@ -33,6 +33,7 @@
   const routes = {
     'GET /api/me': () => ({
       user: { id: 'demo', name: 'Демо', balance: S.balance, xp: S.xp, level: level(S.xp), pass: S.pass, passClaimed: S.passClaimed, streak: S.streak, checkedToday: S.last === today(), starter: !S.starter, firstPurchase: !S.paid, rank: C.rankOf(S.xp), rankClaimed: S.rankClaimed || 0 },
+      sets: C.SETS.map(x => ({ ...x, p: Math.min(x.n, C.setProgress(x.k, S.items)), claimed: (S.sets || []).includes(x.k) })),
       quests: C.QUESTS.map(x => ({ ...x, p: Math.min(q()[x.k] || 0, x.n), claimed: q().claimed.includes(x.k) })),
       items: [...S.items].sort((a, b) => b.tier - a.tier), drop: S.drop, volume24h: S.volume, season: 1, bot: '', payments: true, demo: true,
     }),
@@ -80,6 +81,13 @@
     'POST /api/gift/link': b => { const g = own(b.id); g.status = 'gifting'; S.xp += 50; bump('send'); return { code: id(), url: location.href.split('?')[0] }; },
     'POST /api/gift/cancel': b => { own(b.id, 'gifting').status = 'owned'; return { ok: true }; },
     'POST /api/gift/claim': () => err('В демо подарки по ссылке не принимаются'),
+    'POST /api/set/claim': b => {
+      const d = C.SETS.find(x => x.k === b.k) || err('Нет такой коллекции'); S.sets = S.sets || [];
+      if (S.sets.includes(d.k)) err('Уже получено'); if (C.setProgress(d.k, S.items) < d.n) err('Коллекция ещё не собрана');
+      S.sets.push(d.k); if (d.r.stars) S.balance += d.r.stars; if (d.r.spins) { ar(); S.ar.extra = (S.ar.extra || 0) + d.r.spins; } S.xp += 100;
+      return { stars: d.r.stars || 0, spins: d.r.spins || 0 };
+    },
+    'POST /api/arcade/tourney/claim': () => err('Призов за прошлую неделю нет'),
     'POST /api/rank/claim': () => {
       const r = C.rankOf(S.xp), was = S.rankClaimed || 0; if (r <= was) err('Новых наград за ранг пока нет');
       const spins = C.RANKS.slice(was + 1, r + 1).reduce((s, x) => s + x.spins, 0); S.rankClaimed = r; ar(); S.ar.extra = (S.ar.extra || 0) + spins; return { rank: r, spins };
@@ -92,6 +100,7 @@
     },
     'GET /api/arcade': () => { ar(); const ads = adsDay(); return { coins: S.ar.coins, won: S.ar.won, rank: S.ar.won ? 4 : null, bonusReady: S.ar.bonus !== today(), wheelReady: S.ar.wheel !== today() || S.ar.extra > 0,
       wheelDaily: S.ar.wheel !== today(), wheelExtra: S.ar.extra || 0, adBlock: 'demo', adsLeft: C.ADS.SPINS_PER_DAY - ads.n,
+      endsAt: new Date(Date.parse(C.weekKey()) + 7 * 864e5).toISOString(), prize: null,
       top: [{ name: 'Kirill', won: 48200 }, { name: 'Алина', won: 31500 }, { name: 'nika', won: 12900 }, ...(S.ar.won ? [{ name: 'Ты', won: S.ar.won, me: true }] : [])], chicken: S.ar.run }; },
     'POST /api/arcade/bonus': () => { ar(); if (S.ar.bonus === today()) err('Бонус уже получен'); S.ar.bonus = today(); S.ar.coins += C.ARCADE.DAILY; return { coins: S.ar.coins, got: C.ARCADE.DAILY }; },
     'POST /api/arcade/ad/start': () => { ar(); if (adsDay().n >= C.ADS.SPINS_PER_DAY) err('На сегодня рекламные спины закончились'); return { ok: true }; },

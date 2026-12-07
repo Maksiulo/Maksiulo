@@ -435,3 +435,9 @@ svg{display:block}
 @keyframes bulbWin{from{opacity:.3;fill:#fff}to{opacity:1;fill:#ffcc4d}}
 .wheel-pin.flick{animation:pinFlick .12s ease-out}
 @keyframes pinFlick{50%{transform:translateX(-50%) rotate(-14deg)}}
+
+/* Турнир недели и коллекции */
+.tourney p{margin-bottom:8px}
+.tourney__me{font:800 14px Unbounded,Manrope,sans-serif;color:var(--accent2,#26e3c8)}
+.tourney-prize{margin:14px 0 0}
+.set__d{display:block;color:var(--mute);font-size:11.5px;margin-top:2px}

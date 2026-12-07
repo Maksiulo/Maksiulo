@@ -96,6 +96,7 @@ async function state(uid) {
     user: { id: String(u.id), name: u.first_name, balance: Number(u.balance), xp: u.xp, level: level(u.xp),
       pass: u.pass_season === SEASON, passClaimed: u.pass_claimed, streak: u.streak, checkedToday, firstPurchase: !packPaid, starter: !u.starter_at,
       rank: C.rankOf(u.xp), rankClaimed: u.rank_claimed, wheelExtra: u.wheel_extra },
+    sets: C.SETS.map(x => ({ ...x, p: Math.min(x.n, C.setProgress(x.k, items)), claimed: u.sets_claimed.includes(x.k) })),
     quests: C.QUESTS.map(x => ({ ...x, p: Math.min(q[x.k] || 0, x.n), claimed: (q.claimed || []).includes(x.k) })),
     items: items.map(g => ({ ...pub(g), price: g.price ? Number(g.price) : undefined })),
     drop: drop && { id: drop.id, title: drop.title, model: drop.model, tier: drop.tier, price: Number(drop.price), supply: drop.supply, minted: drop.minted, endsAt: drop.ends_at },
@@ -276,6 +277,22 @@ async function claimPass(uid, lvl) {
   });
 }
 
+/* ---------- коллекции-сеты ---------- */
+async function claimSet(uid, k) {
+  const def = C.SETS.find(x => x.k === k) || fail('Нет такой коллекции');
+  return tx(async c => {
+    const u = await lockUser(c, uid);
+    if (u.sets_claimed.includes(k)) fail('Уже получено');
+    const items = (await c.query(`SELECT * FROM gifts WHERE owner = $1 AND status IN ('owned','listed','gifting')`, [uid])).rows;
+    if (C.setProgress(k, items) < def.n) fail('Коллекция ещё не собрана');
+    await c.query('UPDATE users SET sets_claimed = array_append(sets_claimed, $2) WHERE id = $1', [uid, k]);
+    if (def.r.stars) await addBalance(c, uid, def.r.stars, 'set:' + k);
+    if (def.r.spins) await c.query('UPDATE users SET wheel_extra = wheel_extra + $2 WHERE id = $1', [uid, def.r.spins]);
+    await addXP(c, uid, 100);
+    return { stars: def.r.stars || 0, spins: def.r.spins || 0 };
+  });
+}
+
 /* ---------- ранги ---------- */
 async function claimRank(uid) {
   return tx(async c => {
@@ -351,5 +368,5 @@ async function stats() {
 
 module.exports = {
   GameError, upsertUser, state, checkin, claimQuest, mintDrop, createDrop, activeDrop, forge,
-  market, list, unlist, buy, giftLink, giftCancel, giftClaim, buyPass, claimPass, creditPayment, starterAvailable, claimRank, stats,
+  market, list, unlist, buy, giftLink, giftCancel, giftClaim, buyPass, claimPass, creditPayment, starterAvailable, claimRank, claimSet, stats,
 };

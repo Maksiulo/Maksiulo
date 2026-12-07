@@ -117,6 +117,12 @@
         </div>`;
       return `${hero}${starter}${offer}
       <section class="section bento">${rankTile}</section>
+      ${S.sets ? `<section class="section">
+        <div class="section__head"><h2>Коллекции</h2><span>${S.sets.filter(x => x.claimed).length}/${S.sets.length}</span></div>
+        ${S.sets.map(x => `<div class="quest glass"><div class="quest__ic">${x.ic}</div>
+          <div class="quest__t"><b>${x.t}</b><small class="set__d">${x.d} · ${x.p}/${x.n}</small><div class="quest__bar"><i style="width:${x.p / x.n * 100}%"></i></div></div>
+          <button class="quest__r ${x.claimed ? 'got' : x.p >= x.n ? 'claim' : ''}" data-set="${x.k}">${x.claimed ? 'Получено' : x.r.stars ? '★ ' + x.r.stars : '🎡×' + x.r.spins}</button></div>`).join('')}
+      </section>` : ''}
       <section class="section bento">
         <div class="tile tile--wide glass">
           <h3>Серия входов · ${u.streak} дн.</h3>
@@ -248,6 +254,16 @@
     if (tab === 'arcade') return G.onClick(el);
     const go = el.closest('[data-go]'); if (go) return render(go.dataset.go);
     if (el.closest('[data-starter]')) return openStarter();
+    const sb = el.closest('[data-set]'); if (sb) {
+      const sd = S.sets.find(x => x.k === sb.dataset.set); if (!sd || sd.claimed) return;
+      if (sd.p < sd.n) { haptic(); return toast(`${sd.d}: ${sd.p}/${sd.n}`); }
+      return act(async () => {
+        const r = await api('/api/set/claim', { k: sd.k }); const [x, y] = FX.center(sb);
+        FX.burst(x, y, { colors: ['#ffcc4d', '#26e3c8', '#8b6cff', '#fff'], n: 90, speed: 11, kind: 'confetti', g: .3, life: 1.5 }); FX.sfx.big(); notify('success');
+        if (r.stars) rewardFly(sb, r.stars);
+        toast(`${sd.ic} «${sd.t}» собрана: ${r.stars ? '+' + r.stars + ' ★' : '+' + r.spins + ' спинов колеса'}`); await refresh(); render('home', true);
+      });
+    }
     const rb = el.closest('[data-rank]'); if (rb) return act(async () => {
       const r = await api('/api/rank/claim', {}); const rk = C.RANKS[r.rank], [x, y] = FX.center(rb);
       FX.burst(x, y, { colors: [rk.c, '#fff', '#ffcc4d'], n: 110, speed: 12, kind: 'confetti', g: .3, life: 1.6 }); FX.sfx.big(); notify('success'); haptic('heavy');
